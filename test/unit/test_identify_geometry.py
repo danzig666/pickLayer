@@ -16,6 +16,8 @@
 #  You should have received a copy of the GNU General Public License
 #  along with PickLayer. If not, see <https://www.gnu.org/licenses/>.
 
+from pathlib import Path
+
 import pytest
 from qgis.core import (
     QgsFeature,
@@ -28,10 +30,13 @@ from qgis.core import (
 from qgis.gui import QgsHighlight, QgsMapToolIdentify
 from qgis.PyQt.QtCore import QPoint
 from qgis.PyQt.QtWidgets import QMenu
-from qgis_plugin_tools.tools.resources import plugin_test_data_path
 
 from pickLayer.core import identifygeometry
 from pickLayer.core.identifygeometry import IdentifyGeometry
+
+RASTER_PATH = (
+    Path(__file__).parent.parent / "data" / "raster" / "simple_raster_layer.tif"
+)
 
 
 @pytest.fixture
@@ -52,9 +57,7 @@ def vector_result():
 
 @pytest.fixture
 def raster_result():
-    layer = QgsRasterLayer(
-        plugin_test_data_path("raster", "simple_raster_layer.tif"), "raster_layer"
-    )
+    layer = QgsRasterLayer(str(RASTER_PATH), "raster_layer")
     assert layer.isValid()
     QgsProject.instance().addMapLayer(layer)
     return QgsMapToolIdentify.IdentifyResult(layer, QgsFeature(), {})
