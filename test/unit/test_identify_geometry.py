@@ -110,8 +110,6 @@ def test_choose_result_menu_highlights_on_hover(
                 highlight_counts.append(len(map_tool._highlights))
             return self.actions()[-1]
 
-        exec_ = exec
-
     monkeypatch.setattr(identifygeometry, "QMenu", FakeMenu)
 
     chosen = map_tool._choose_result([vector_result, raster_result], QPoint(0, 0))

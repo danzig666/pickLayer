@@ -31,7 +31,7 @@ from qgis.core import (
 )
 from qgis.gui import QgsHighlight, QgsMapCanvas, QgsMapMouseEvent, QgsMapToolIdentify
 from qgis.PyQt.QtCore import QPoint, pyqtSignal
-from qgis.PyQt.QtGui import QColor, QCursor
+from qgis.PyQt.QtGui import QColor, QCursor, QIcon
 from qgis.PyQt.QtWidgets import QAction, QMenu
 from qgis_plugin_tools.tools.i18n import tr
 from qgis_plugin_tools.tools.messages import MsgBar
@@ -110,8 +110,7 @@ class IdentifyGeometry(QgsMapToolIdentify):
             menu.addAction(action)
         menu.aboutToHide.connect(self._clear_highlights)
 
-        exec_menu = getattr(menu, "exec", None) or menu.exec_
-        chosen = exec_menu(self.canvas.mapToGlobal(pos))
+        chosen = menu.exec(self.canvas.mapToGlobal(pos))
         self._clear_highlights()
         menu.deleteLater()
 
@@ -174,12 +173,10 @@ class IdentifyGeometry(QgsMapToolIdentify):
         self._highlights = []
 
 
-def _layer_icon(layer: QgsMapLayer) -> "QIcon":  # noqa: F821
+def _layer_icon(layer: QgsMapLayer) -> QIcon:
     try:
         from qgis.core import QgsIconUtils  # noqa: PLC0415
 
         return QgsIconUtils.iconForLayer(layer)
     except ImportError:  # QGIS < 3.20
-        from qgis.PyQt.QtGui import QIcon  # noqa: PLC0415
-
         return QIcon()
