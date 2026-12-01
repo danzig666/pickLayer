@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Feature: Highlight raster and other non-vector layers on hover in the layer selection menu
+
 ## [3.10.2] - 2026-12-01
 
 - Feature: Flash the whole layer extent when picking a raster or other non-vector layer
