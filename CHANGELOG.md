@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [3.10.3] - 2026-12-01
+
 - Feature: Highlight raster and other non-vector layers on hover in the layer selection menu
 
 ## [3.10.2] - 2026-12-01
@@ -168,3 +170,4 @@
 [3.10.0]: https://github.com/nlsfi/pickLayer/releases/tag/v3.10.0
 [3.10.1]: https://github.com/nlsfi/pickLayer/releases/tag/v3.10.1
 [3.10.2]: https://github.com/danzig666/pickLayer/releases/tag/v3.10.2
+[3.10.3]: https://github.com/danzig666/pickLayer/releases/tag/v3.10.3
