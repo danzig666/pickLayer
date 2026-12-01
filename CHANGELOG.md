@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [3.10.2] - 2026-12-01
+
 - Feature: Flash the whole layer extent when picking a raster or other non-vector layer
 - Fix: TypeError when picking a feature from a raster layer (highlight)
 
@@ -163,3 +165,4 @@
 [3.9.13]: https://github.com/nlsfi/pickLayer/releases/tag/v3.9.13
 [3.10.0]: https://github.com/nlsfi/pickLayer/releases/tag/v3.10.0
 [3.10.1]: https://github.com/nlsfi/pickLayer/releases/tag/v3.10.1
+[3.10.2]: https://github.com/danzig666/pickLayer/releases/tag/v3.10.2
