@@ -20,11 +20,12 @@
 import logging
 from functools import partial
 from time import sleep
+from typing import Any, Optional
 
 from qgis import core
 from qgis.gui import QgsRubberBand
 from qgis.PyQt import QtGui, QtWidgets
-from qgis.PyQt.QtCore import QUuid
+from qgis.PyQt.QtCore import QDate, QDateTime, Qt, QTime, QUuid
 from qgis.utils import iface, plugins
 from qgis_plugin_tools.tools.i18n import tr
 from qgis_plugin_tools.tools.messages import MsgBar
@@ -95,6 +96,17 @@ class PickLayer:
                 partial(self.copy_to_clipboard, attribute_value)
             )
 
+    def _selected_point(self) -> Optional[core.QgsPointXY]:
+        """Location of the feature, None if it does not have exactly one point"""
+        geometry = self.selected_feature.geometry()
+        if geometry.isEmpty():
+            return None
+        if geometry.isMultipart():
+            points = geometry.asMultiPoint()
+        else:
+            points = [geometry.asPoint()]
+        return points[0] if len(points) == 1 else None
+
     def context_menu_request(self) -> None:  # noqa: C901, PLR0915
         context_menu = QtWidgets.QMenu()
         self.clipboard_layer_action = context_menu.addAction(
@@ -102,15 +114,15 @@ class PickLayer:
         )
         if self.selected_layer.type() == core.QgsMapLayer.VectorLayer:
             context_menu.addSeparator()
-            if self.selected_layer.geometryType() == core.QgsWkbTypes.PointGeometry:
-                pp = self.transform_to_current_srs(
-                    self.selected_feature.geometry().asPoint(),
-                    self.selected_layer.crs(),
-                )
-                pg = self.transform_to_wgs84(
-                    self.selected_feature.geometry().asPoint(),
-                    self.selected_layer.crs(),
-                )
+            point = (
+                self._selected_point()
+                if self.selected_layer.geometryType()
+                == core.QgsWkbTypes.PointGeometry
+                else None
+            )
+            if point is not None:
+                pp = self.transform_to_current_srs(point, self.selected_layer.crs())
+                pg = self.transform_to_wgs84(point, self.selected_layer.crs())
                 self.lon_lat = str(round(pg.x(), 8)) + "," + str(round(pg.y(), 8))
                 self.xy = str(round(pp.x(), 8)) + "," + str(round(pp.y(), 8))
                 self.clipboard_x_action = context_menu.addAction(
@@ -139,10 +151,10 @@ class PickLayer:
                     tr("South: {}", str(round(bound.yMinimum(), 4)))
                 )
                 self.clipboard_east_action = context_menu.addAction(
-                    tr("East: {}", str(round(bound.xMinimum(), 4)))
+                    tr("East: {}", str(round(bound.xMaximum(), 4)))
                 )
                 self.clipboard_west_action = context_menu.addAction(
-                    tr("West: {}", str(round(bound.xMaximum(), 4)))
+                    tr("West: {}", str(round(bound.xMinimum(), 4)))
                 )
                 self.clipboard_leng_action = context_menu.addAction(
                     tr("Length: {}", str(self.leng))
@@ -159,10 +171,10 @@ class PickLayer:
                     tr("South: {}", str(round(bound.yMinimum(), 4)))
                 )
                 self.clipboard_east_action = context_menu.addAction(
-                    tr("East: {}", str(round(bound.xMinimum(), 4)))
+                    tr("East: {}", str(round(bound.xMaximum(), 4)))
                 )
                 self.clipboard_west_action = context_menu.addAction(
-                    tr("West: {}", str(round(bound.xMaximum(), 4)))
+                    tr("West: {}", str(round(bound.xMinimum(), 4)))
                 )
                 self.clipboard_leng_action = context_menu.addAction(
                     tr("Perimeter: {}", str(self.leng))
@@ -362,8 +374,12 @@ class PickLayer:
     def open_attribute_table_func(self) -> None:
         iface.showAttributeTable(self.selected_layer)
 
-    def copy_to_clipboard(self, copy_value: str) -> None:
-        self.cb.setText(copy_value)
+    def copy_to_clipboard(self, copy_value: Any) -> None:
+        if copy_value is None or copy_value == core.NULL:
+            copy_value = ""
+        elif isinstance(copy_value, (QDate, QDateTime, QTime)):
+            copy_value = copy_value.toString(Qt.DateFormat.ISODate)
+        self.cb.setText(str(copy_value))
 
     def clipboard_xy_func(self) -> None:
         self.cb.setText(self.xy)
@@ -422,17 +438,27 @@ class PickLayer:
     def paste_geom_func(self) -> None:
         self.selected_layer.changeGeometry(self.selected_feature.id(), self.clip_geom)
         self.selected_layer.updateExtents()
-        self.selected_layer.setCacheImage(None)
         self.selected_layer.triggerRepaint()
 
     def paste_attrs_func(self) -> None:
-        for attr_id in range(len(self.clip_attrs_values)):
-            if self.selected_layer.pendingFields().field(
-                str(self.clip_attrs_fieldnames[attr_id])
-            ):
-                self.selected_layer.changeAttributeValue(
-                    self.selected_feature.id(), attr_id, self.clip_attrs_values[attr_id]
-                )
+        fields = self.selected_layer.fields()
+        key_indexes = self.selected_layer.primaryKeyAttributes()
+        self.selected_layer.beginEditCommand(tr("Paste attributes on feature"))
+        for name, text in zip(self.clip_attrs_fieldnames, self.clip_attrs_values):
+            index = fields.lookupField(name)
+            if index == -1 or index in key_indexes:
+                continue
+            value = None if text == core.QgsApplication.nullRepresentation() else text
+            try:
+                value = fields.at(index).convertCompatible(value)
+            except ValueError:
+                LOGGER.warning(f"Value does not fit field {name}: {text}")
+                continue
+            self.selected_layer.changeAttributeValue(
+                self.selected_feature.id(), index, value
+            )
+        self.selected_layer.endEditCommand()
+        self.selected_layer.triggerRepaint()
 
     def edit_feature(self, layer: core.QgsMapLayer, feature: core.QgsFeature) -> None:
         self.selected_layer = layer
@@ -505,12 +531,27 @@ class PickLayer:
                 tr("Can't perform spatial function on different geometry types")
             )
         else:
-            clipped_geometry = self.spatial_function(clip_feature.geometry())
+            same_layer = clip_layer == self.selected_layer
+            if same_layer and clip_feature.id() == self.selected_feature.id():
+                # The feature itself was clicked: it would be deleted below
+                clipped_geometry = core.QgsGeometry()
+            else:
+                clip_geometry = clip_feature.geometry()
+                clip_geometry.transform(
+                    core.QgsCoordinateTransform(
+                        clip_layer.crs(),
+                        self.selected_layer.crs(),
+                        core.QgsProject.instance(),
+                    )
+                )
+                clipped_geometry = self.spatial_function(clip_geometry)
             if clipped_geometry:
                 self.selected_feature.setGeometry(clipped_geometry)
+                self.selected_layer.beginEditCommand(self.spatial_predicate)
                 self.selected_layer.updateFeature(self.selected_feature)
-                if clip_layer == self.selected_layer:
+                if same_layer:
                     self.selected_layer.deleteFeature(clip_feature.id())
+                self.selected_layer.endEditCommand()
                 self.selected_layer.triggerRepaint()
                 MsgBar.info(
                     tr(

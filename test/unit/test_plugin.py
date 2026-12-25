@@ -19,6 +19,7 @@
 import pytest
 from qgis.core import QgsPointXY, QgsSettings
 from qgis.gui import QgsMapTool
+from qgis.PyQt.QtCore import QCoreApplication, QEvent
 
 from pickLayer import classFactory
 
@@ -37,6 +38,19 @@ def plugin_initialized(_mock_iface, qgis_iface):
 
 def test_plugin_loads_and_unloads(plugin_initialized):
     plugin_initialized.unload()
+
+
+def test_unload_removes_toolbar_and_map_tool(qgis_iface, plugin_initialized):
+    toolbar = plugin_initialized.toolbar
+    destroyed = []
+    toolbar.destroyed.connect(lambda *_: destroyed.append(True))
+    plugin_initialized._set_active_layer_tool_selected()
+
+    plugin_initialized.unload()
+    QCoreApplication.sendPostedEvents(toolbar, QEvent.Type.DeferredDelete)
+
+    assert destroyed
+    assert qgis_iface.mapCanvas().mapTool() is None
 
 
 def test_plugin_has_actions(plugin_initialized):
@@ -147,3 +161,15 @@ def test_set_active_layer_tool_selected_doesnt_save_current_map_tool_if_tool_not
     plugin_initialized._set_active_layer_tool_selected()
 
     assert plugin_initialized.set_active_layer_tool.previous_map_tool is None
+
+
+def test_set_active_layer_tool_selected_twice_keeps_previous_map_tool(
+    qgis_iface, plugin_initialized
+):
+    dummy_map_tool = QgsMapTool(qgis_iface.mapCanvas())
+    qgis_iface.mapCanvas().setMapTool(dummy_map_tool)
+
+    plugin_initialized._set_active_layer_tool_selected()
+    plugin_initialized._set_active_layer_tool_selected()
+
+    assert plugin_initialized.set_active_layer_tool.previous_map_tool == dummy_map_tool

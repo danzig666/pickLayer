@@ -152,6 +152,10 @@ class Plugin:
 
     def unload(self) -> None:
         """Removes the plugin menu item and icon from QGIS GUI."""
+        map_tool = iface.mapCanvas().mapTool()
+        if map_tool is not None and map_tool.action() in self.actions:
+            iface.mapCanvas().unsetMapTool(map_tool)
+
         for action in self.actions:
             iface.removePluginMenu(self.menu, action)
             iface.removeToolBarIcon(action)
@@ -160,6 +164,7 @@ class Plugin:
         teardown_logger(plugin_name())
 
         # Remove toolbar from QGIS by deleting it
+        self.toolbar.deleteLater()
         del self.toolbar
 
     def _add_action(  # noqa: PLR0913
@@ -247,7 +252,7 @@ class Plugin:
 
     def _set_active_layer_tool_selected(self) -> None:
         """Activates set active layer tool"""
-        if iface.mapCanvas().mapTool() is not None:
+        if iface.mapCanvas().mapTool() not in (None, self.set_active_layer_tool):
             current_map_tool: QgsMapTool = iface.mapCanvas().mapTool()
             LOGGER.debug(
                 tr(
