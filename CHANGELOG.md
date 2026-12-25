@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## [3.10.4] - 2026-12-25
+
+- Fix: Merging a feature with itself deleted it
+- Fix: Subtract and merge gave a wrong shape if the layer of the second feature has another coordinate system
+- Fix: Merging can be undone in one step
+- Fix: "Paste attributes on feature" did not work; values are now pasted by field name
+- Fix: "Paste geometry on feature" ended with an error
+- Fix: The menu did not open for multipoints and for points without geometry
+- Fix: East and West were swapped in the menu
+- Fix: Numbers and dates could not be copied from the attribute menu
+- Fix: The toolbar stayed after disabling or updating the plugin
+- Fix: Choosing "Set active layer" twice forgot the previous map tool
+
 ## [3.10.3] - 2026-12-01
 
 - Feature: Highlight raster and other non-vector layers on hover in the layer selection menu
