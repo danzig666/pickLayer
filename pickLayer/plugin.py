@@ -164,7 +164,8 @@ class Plugin:
         teardown_logger(plugin_name())
 
         # Remove toolbar from QGIS by deleting it
-        self.toolbar.deleteLater()
+        if self.toolbar is not None:
+            self.toolbar.deleteLater()
         del self.toolbar
 
     def _add_action(  # noqa: PLR0913

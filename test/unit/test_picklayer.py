@@ -34,10 +34,14 @@ from pickLayer.core.picklayer import PickLayer
 
 @pytest.fixture
 def pick_layer(qgis_iface, qgis_new_project, mocker):
-    qgis_iface.mapCanvas().setDestinationCrs(QgsCoordinateReferenceSystem("EPSG:3067"))
+    canvas = qgis_iface.mapCanvas()
+    original_crs = canvas.mapSettings().destinationCrs()
+    canvas.setDestinationCrs(QgsCoordinateReferenceSystem("EPSG:3067"))
     mocker.patch.object(PickLayer, "highlight")
     mocker.patch.object(picklayer, "MsgBar")
-    return PickLayer()
+    yield PickLayer()
+    # The canvas is shared by all the tests
+    canvas.setDestinationCrs(original_crs)
 
 
 @pytest.fixture
@@ -155,7 +159,10 @@ def test_paste_attributes_matches_fields_by_name(pick_layer):
 def test_feature_is_not_processed_with_itself(pick_layer, function):
     layer, features = create_layer(
         "Polygon",
-        ["Polygon ((0 0, 9 0, 9 9, 0 9, 0 0))", "Polygon ((5 0, 15 0, 15 9, 5 9, 5 0))"],
+        [
+            "Polygon ((0 0, 9 0, 9 9, 0 9, 0 0))",
+            "Polygon ((5 0, 15 0, 15 9, 5 9, 5 0))",
+        ],
     )
     layer.startEditing()
     pick_layer.selected_layer = layer
@@ -171,7 +178,10 @@ def test_feature_is_not_processed_with_itself(pick_layer, function):
 def test_merge_is_undone_in_one_step(pick_layer):
     layer, features = create_layer(
         "Polygon",
-        ["Polygon ((0 0, 9 0, 9 9, 0 9, 0 0))", "Polygon ((5 0, 15 0, 15 9, 5 9, 5 0))"],
+        [
+            "Polygon ((0 0, 9 0, 9 9, 0 9, 0 0))",
+            "Polygon ((5 0, 15 0, 15 9, 5 9, 5 0))",
+        ],
     )
     layer.startEditing()
     pick_layer.selected_layer = layer

@@ -20,7 +20,7 @@
 import logging
 from functools import partial
 from time import sleep
-from typing import Any, Optional
+from typing import Optional
 
 from qgis import core
 from qgis.gui import QgsRubberBand
@@ -116,8 +116,7 @@ class PickLayer:
             context_menu.addSeparator()
             point = (
                 self._selected_point()
-                if self.selected_layer.geometryType()
-                == core.QgsWkbTypes.PointGeometry
+                if self.selected_layer.geometryType() == core.QgsWkbTypes.PointGeometry
                 else None
             )
             if point is not None:
@@ -374,7 +373,7 @@ class PickLayer:
     def open_attribute_table_func(self) -> None:
         iface.showAttributeTable(self.selected_layer)
 
-    def copy_to_clipboard(self, copy_value: Any) -> None:
+    def copy_to_clipboard(self, copy_value: object) -> None:
         if copy_value is None or copy_value == core.NULL:
             copy_value = ""
         elif isinstance(copy_value, (QDate, QDateTime, QTime)):
