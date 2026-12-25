@@ -147,11 +147,17 @@ class Plugin:
 
         self.set_active_layer_tool.setAction(self.set_active_layer_action)
 
+        for action in (iface.actionCopyFeatures(), iface.actionCutFeatures()):
+            action.triggered.connect(PickLayer.remember_copied_feature)
+
     def onClosePlugin(self) -> None:  # noqa: N802
         """Cleanup necessary items here when plugin dockwidget is closed"""
 
     def unload(self) -> None:
         """Removes the plugin menu item and icon from QGIS GUI."""
+        for action in (iface.actionCopyFeatures(), iface.actionCutFeatures()):
+            action.triggered.disconnect(PickLayer.remember_copied_feature)
+
         map_tool = iface.mapCanvas().mapTool()
         if map_tool is not None and map_tool.action() in self.actions:
             iface.mapCanvas().unsetMapTool(map_tool)

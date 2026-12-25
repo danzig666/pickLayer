@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## [3.10.5] - 2026-12-25
+
+- Fix: "Paste geometry on feature" converts the geometry to the coordinate system of the layer; if the source system is not known, a message says so
+- Fix: "Paste geometry on feature" refuses a geometry type that does not fit the layer
+- Fix: "Paste attributes on feature" keeps NULL values instead of pasting empty texts
+- Fix: "Paste attributes on feature" handles texts with tabs and line breaks
+
 ## [3.10.4] - 2026-12-25
 
 - Fix: Merging a feature with itself deleted it

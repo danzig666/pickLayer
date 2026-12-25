@@ -18,14 +18,23 @@
 #  You should have received a copy of the GNU General Public License
 #  along with PickLayer. If not, see <https://www.gnu.org/licenses/>.
 import logging
+import re
 from functools import partial
 from time import sleep
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from qgis import core
 from qgis.gui import QgsRubberBand
 from qgis.PyQt import QtGui, QtWidgets
-from qgis.PyQt.QtCore import QDate, QDateTime, Qt, QTime, QUuid
+from qgis.PyQt.QtCore import (
+    QDataStream,
+    QDate,
+    QDateTime,
+    QIODevice,
+    Qt,
+    QTime,
+    QUuid,
+)
 from qgis.utils import iface, plugins
 from qgis_plugin_tools.tools.i18n import tr
 from qgis_plugin_tools.tools.messages import MsgBar
@@ -35,9 +44,53 @@ from pickLayer.core.identifygeometry import IdentifyGeometry
 
 LOGGER = logging.getLogger(plugin_name())
 
+QUOTED_CELL = re.compile(r'"((?:[^"]|"")*)"(?=[\t\n]|\Z)')
+PLAIN_CELL = re.compile(r"[^\t\n]*")
+
+
+class CopiedFeature(NamedTuple):
+    """What the clipboard text does not tell about the first copied feature"""
+
+    text_hash: int
+    crs: core.QgsCoordinateReferenceSystem
+    null_fields: frozenset[str]
+
+
+def read_clipboard_feature(text: str) -> Optional[tuple[list[str], list[str]]]:
+    """Column names and values of the first feature copied as text"""
+    header, _, body = text.partition("\n")
+    if not body:
+        return None
+    if header.endswith("\r"):
+        header, body = header[:-1], body.replace("\r\n", "\n")
+    names = header.split("\t")
+
+    values = []
+    position = -1
+    while position < 0 or body[position : position + 1] == "\t":
+        position += 1
+        cell = QUOTED_CELL.match(body, position)
+        # QGIS quotes only the values containing tabs or line breaks
+        if cell and ("\t" in cell[1] or "\n" in cell[1]):
+            values.append(cell[1].replace('""', '"'))
+        else:
+            cell = PLAIN_CELL.match(body, position)
+            values.append(cell[0])
+        position = cell.end()
+
+    if len(values) != len(names):
+        plain_values = body.split("\n", 1)[0].split("\t")
+        if len(plain_values) == len(names):
+            values = plain_values
+    return names, values
+
 
 class PickLayer:
     """QGIS Plugin Implementation."""
+
+    copied_feature: Optional[CopiedFeature] = None
+    clip_crs: Optional[core.QgsCoordinateReferenceSystem] = None
+    clip_null_fields: frozenset[str] = frozenset()
 
     def __init__(
         self,
@@ -253,19 +306,14 @@ class PickLayer:
                 self.snapping_options_action.triggered.connect(
                     self.snapping_options_func
                 )
-            if len(QtWidgets.QApplication.clipboard().text().splitlines()) > 1:
-                clip_feat_line_txt = (
-                    QtWidgets.QApplication.clipboard().text().splitlines()[1]
-                )
-                clip_feats_txt = clip_feat_line_txt.split("\t")
-                self.clip_attrs_fieldnames = (
-                    QtWidgets.QApplication.clipboard()
-                    .text()
-                    .splitlines()[0]
-                    .split("\t")[1:]
-                )
-                self.clip_attrs_values = clip_feats_txt[1:]
-                self.clip_geom = core.QgsGeometry.fromWkt(clip_feats_txt[0])
+            clip_text = QtWidgets.QApplication.clipboard().text()
+            clip_row = read_clipboard_feature(clip_text)
+            if clip_row is not None:
+                clip_names, clip_values = clip_row
+                self.clip_attrs_fieldnames = clip_names[1:]
+                self.clip_attrs_values = clip_values[1:]
+                self.clip_geom = core.QgsGeometry.fromWkt(clip_values[0])
+                self._read_copied_feature(clip_text)
                 # if self.clip_geom.isGeosValid():
                 if self.selected_layer.isEditable() and self.clip_geom:
                     self.paste_geom_action = context_menu.addAction(
@@ -434,12 +482,102 @@ class PickLayer:
         iface.actionCopyFeatures().trigger()
         iface.setActiveLayer(bak_active_layer)
 
+    @staticmethod
+    def remember_copied_feature() -> None:
+        """Called when features are copied or cut in QGIS.
+
+        The clipboard text contains neither the CRS nor the NULL values.
+        """
+        PickLayer.copied_feature = None
+        layer = iface.activeLayer()
+        text = QtWidgets.QApplication.clipboard().text()
+        row = read_clipboard_feature(text)
+        if row is None or not isinstance(layer, core.QgsVectorLayer):
+            return
+        names, values = row
+        if names[1:] != layer.fields().names():
+            return
+        null_fields: frozenset[str] = frozenset()
+        feature = next(layer.getSelectedFeatures(), None)
+        if feature is not None and feature.geometry().asWkt() == values[0]:
+            null_fields = frozenset(
+                name
+                for name, value in zip(names[1:], feature.attributes())
+                if core.QgsVariantUtils.isNull(value)
+            )
+        PickLayer.copied_feature = CopiedFeature(hash(text), layer.crs(), null_fields)
+
+    def _read_copied_feature(self, clip_text: str) -> None:
+        """Find out the CRS and the NULL values of the feature on the clipboard"""
+        self.clip_crs = None
+        self.clip_null_fields = frozenset()
+        copied = PickLayer.copied_feature
+        if copied is not None and copied.text_hash == hash(clip_text):
+            self.clip_crs = copied.crs
+            self.clip_null_fields = copied.null_fields
+            return
+        # QGIS 4 also stores the features themselves, starting with the CRS
+        data = self.cb.mimeData().data("application/qgis.featurelist")
+        if not data.isEmpty():
+            stream = QDataStream(data, QIODevice.OpenModeFlag.ReadOnly)
+            self.clip_crs = core.QgsCoordinateReferenceSystem.fromWkt(
+                stream.readQString()
+            )
+
     def paste_geom_func(self) -> None:
-        self.selected_layer.changeGeometry(self.selected_feature.id(), self.clip_geom)
-        self.selected_layer.updateExtents()
-        self.selected_layer.triggerRepaint()
+        layer = self.selected_layer
+        geometry = core.QgsGeometry(self.clip_geom)
+        if layer.geometryType() != core.QgsWkbTypes.UnknownGeometry:
+            fitting = (
+                geometry.coerceToType(layer.wkbType())
+                if geometry.type() == layer.geometryType()
+                else []
+            )
+            if len(fitting) != 1:
+                MsgBar.warning(
+                    tr(
+                        "The copied geometry ({}) does not fit the layer ({}), "
+                        "nothing was pasted",
+                        core.QgsWkbTypes.displayString(geometry.wkbType()),
+                        core.QgsWkbTypes.displayString(layer.wkbType()),
+                    )
+                )
+                return
+            geometry = fitting[0]
+
+        crs_known = self.clip_crs is not None and self.clip_crs.isValid()
+        if crs_known and layer.crs().isValid():
+            try:
+                geometry.transform(
+                    core.QgsCoordinateTransform(
+                        self.clip_crs, layer.crs(), core.QgsProject.instance()
+                    )
+                )
+            except core.QgsCsException:
+                MsgBar.warning(
+                    tr(
+                        "The copied geometry can't be transformed to the coordinate "
+                        "system of the layer, nothing was pasted"
+                    )
+                )
+                return
+        elif not crs_known:
+            MsgBar.info(
+                tr(
+                    "The coordinate system of the copied geometry is not known, "
+                    "its coordinates were pasted unchanged"
+                )
+            )
+        layer.changeGeometry(self.selected_feature.id(), geometry)
+        layer.updateExtents()
+        layer.triggerRepaint()
 
     def paste_attrs_func(self) -> None:
+        if len(self.clip_attrs_fieldnames) != len(self.clip_attrs_values):
+            MsgBar.warning(
+                tr("The copied attributes can't be read, nothing was pasted")
+            )
+            return
         fields = self.selected_layer.fields()
         key_indexes = self.selected_layer.primaryKeyAttributes()
         self.selected_layer.beginEditCommand(tr("Paste attributes on feature"))
@@ -447,9 +585,15 @@ class PickLayer:
             index = fields.lookupField(name)
             if index == -1 or index in key_indexes:
                 continue
-            value = None if text == core.QgsApplication.nullRepresentation() else text
+            field = fields.at(index)
+            is_null = (
+                name in self.clip_null_fields
+                or text == core.QgsApplication.nullRepresentation()
+                or (not text and (field.isNumeric() or field.isDateOrTime()))
+            )
+            value = None if is_null else text
             try:
-                value = fields.at(index).convertCompatible(value)
+                value = field.convertCompatible(value)
             except ValueError:
                 LOGGER.warning(f"Value does not fit field {name}: {text}")
                 continue

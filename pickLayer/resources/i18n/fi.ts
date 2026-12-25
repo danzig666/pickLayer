@@ -144,6 +144,26 @@
         <translation>Kelvottomasti käsitelty geometria</translation>
     </message>
     <message>
+        <location filename="../../core/picklayer.py"/>
+        <source>The copied geometry ({}) does not fit the layer ({}), nothing was pasted</source>
+        <translation>Kopioitu geometria ({}) ei sovi tasoon ({}), mitään ei liitetty</translation>
+    </message>
+    <message>
+        <location filename="../../core/picklayer.py"/>
+        <source>The copied geometry can&apos;t be transformed to the coordinate system of the layer, nothing was pasted</source>
+        <translation>Kopioitua geometriaa ei voida muuntaa tason koordinaattijärjestelmään, mitään ei liitetty</translation>
+    </message>
+    <message>
+        <location filename="../../core/picklayer.py"/>
+        <source>The coordinate system of the copied geometry is not known, its coordinates were pasted unchanged</source>
+        <translation>Kopioidun geometrian koordinaattijärjestelmä ei ole tiedossa, koordinaatit liitettiin sellaisinaan</translation>
+    </message>
+    <message>
+        <location filename="../../core/picklayer.py"/>
+        <source>The copied attributes can&apos;t be read, nothing was pasted</source>
+        <translation>Kopioituja ominaisuustietoja ei voida lukea, mitään ei liitetty</translation>
+    </message>
+    <message>
         <location filename="../../plugin.py" line="128"/>
         <source>Settings</source>
         <translation>Asetukset</translation>

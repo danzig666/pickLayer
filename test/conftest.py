@@ -17,6 +17,7 @@
 #  You should have received a copy of the GNU General Public License
 #  along with PickLayer. If not, see <https://www.gnu.org/licenses/>.
 import pytest
+from qgis.PyQt.QtWidgets import QAction
 from qgis_plugin_tools.tools.messages import MsgBar
 
 
@@ -35,3 +36,6 @@ def _initialize_ui(mocker) -> None:
 def _mock_iface(session_mocker, qgis_iface, qgis_parent) -> None:
     qgis_iface.removePluginMenu = lambda *args: None
     qgis_iface.unregisterMainWindowAction = lambda *args: None
+    copy_action, cut_action = QAction(), QAction()
+    qgis_iface.actionCopyFeatures = lambda: copy_action
+    qgis_iface.actionCutFeatures = lambda: cut_action

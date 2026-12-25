@@ -23,13 +23,14 @@ from qgis.core import (
     QgsFeature,
     QgsGeometry,
     QgsProject,
+    QgsVariantUtils,
     QgsVectorLayer,
     QgsVectorLayerUtils,
 )
 from qgis.PyQt.QtWidgets import QApplication, QMenu
 
 from pickLayer.core import picklayer
-from pickLayer.core.picklayer import PickLayer
+from pickLayer.core.picklayer import PickLayer, read_clipboard_feature
 
 
 @pytest.fixture
@@ -39,6 +40,7 @@ def pick_layer(qgis_iface, qgis_new_project, mocker):
     canvas.setDestinationCrs(QgsCoordinateReferenceSystem("EPSG:3067"))
     mocker.patch.object(PickLayer, "highlight")
     mocker.patch.object(picklayer, "MsgBar")
+    mocker.patch.object(PickLayer, "copied_feature", None)
     yield PickLayer()
     # The canvas is shared by all the tests
     canvas.setDestinationCrs(original_crs)
@@ -153,6 +155,142 @@ def test_paste_attributes_matches_fields_by_name(pick_layer):
     pick_layer.paste_attrs_func()
 
     assert layer.getFeature(feature.id()).attributes() == [12, "name 0", "pasted"]
+
+
+def open_menu_on_target(pick_layer, geometry_type, wkt):
+    layer, (feature,) = create_layer(geometry_type, [wkt])
+    layer.startEditing()
+    pick_layer.edit_feature(layer, feature)
+    return layer, feature
+
+
+def copy_as_qgis(qgis_iface, layer, feature, text):
+    """Does what the copy action of QGIS does. The iface used here is a stub."""
+    layer.selectByIds([feature.id()])
+    qgis_iface.setActiveLayer(layer)
+    QApplication.clipboard().setText(text)
+    PickLayer.remember_copied_feature()
+
+
+def test_pasted_geometry_is_transformed(pick_layer, opened_menus, qgis_iface):
+    source, (copied,) = create_layer("Point", ["Point (27 60)"], "EPSG:4326")
+    text = "wkt_geom\tid\tname\tnote\nPoint (27 60)\t0\tname 0\t"
+    copy_as_qgis(qgis_iface, source, copied, text)
+    layer, feature = open_menu_on_target(pick_layer, "Point", "Point (1 2)")
+
+    pick_layer.paste_geom_func()
+
+    point = layer.getFeature(feature.id()).geometry().asPoint()
+    assert point.x() == pytest.approx(500000, abs=0.01)
+    assert point.y() == pytest.approx(6651411.19, abs=1)
+
+
+def test_crs_of_an_earlier_copy_is_not_used(pick_layer, opened_menus, qgis_iface):
+    source, (copied,) = create_layer("Point", ["Point (27 60)"], "EPSG:4326")
+    text = "wkt_geom\tid\tname\tnote\nPoint (27 60)\t0\tname 0\t"
+    copy_as_qgis(qgis_iface, source, copied, text)
+    QApplication.clipboard().setText("wkt_geom\tid\nPoint (5 6)\t0")
+    layer, feature = open_menu_on_target(pick_layer, "Point", "Point (1 2)")
+
+    pick_layer.paste_geom_func()
+
+    assert layer.getFeature(feature.id()).geometry().asWkt() == "Point (5 6)"
+    picklayer.MsgBar.info.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    argnames=("geometry_type", "wkt", "pasted_wkt", "expected"),
+    argvalues=[
+        ("Polygon", "Polygon ((0 0, 9 0, 9 9, 0 0))", "Point (5 6)", None),
+        ("Point", "Point (1 2)", "MultiPoint ((5 6),(7 8))", None),
+        ("Point", "Point (1 2)", "MultiPoint ((5 6))", "Point (5 6)"),
+        ("MultiPoint", "MultiPoint ((1 2))", "Point (5 6)", "MultiPoint ((5 6))"),
+        ("Point", "Point (1 2)", "PointZ (5 6 7)", "Point (5 6)"),
+    ],
+    ids=["other-type", "several-parts", "one-part", "single-to-multi", "z-dropped"],
+)
+def test_pasted_geometry_fits_the_layer(  # noqa: PLR0913
+    pick_layer, opened_menus, geometry_type, wkt, pasted_wkt, expected
+):
+    QApplication.clipboard().setText(f"wkt_geom\tid\n{pasted_wkt}\t0")
+    layer, feature = open_menu_on_target(pick_layer, geometry_type, wkt)
+    before = layer.getFeature(feature.id()).geometry().asWkt()
+
+    pick_layer.paste_geom_func()
+
+    result = layer.getFeature(feature.id()).geometry().asWkt()
+    assert result == (expected or before)
+    assert picklayer.MsgBar.warning.called == (expected is None)
+
+
+def test_null_is_pasted_as_null(pick_layer, opened_menus, qgis_iface):
+    source, (copied,) = create_layer("Point", ["Point (5 6)"])
+    source.dataProvider().changeAttributeValues({copied.id(): {1: None, 2: ""}})
+    text = "wkt_geom\tid\tname\tnote\nPoint (5 6)\t7\t\t"
+    copy_as_qgis(qgis_iface, source, copied, text)
+    layer, feature = open_menu_on_target(pick_layer, "Point", "Point (1 2)")
+
+    pick_layer.paste_attrs_func()
+
+    values = layer.getFeature(feature.id()).attributes()
+    assert values[0] == 7
+    assert QgsVariantUtils.isNull(values[1])
+    assert values[2] == ""
+
+
+def test_empty_number_is_pasted_as_null(pick_layer, opened_menus):
+    QApplication.clipboard().setText("wkt_geom\tid\tname\nPoint (5 6)\t\t")
+    layer, feature = open_menu_on_target(pick_layer, "Point", "Point (1 2)")
+
+    pick_layer.paste_attrs_func()
+
+    values = layer.getFeature(feature.id()).attributes()
+    assert QgsVariantUtils.isNull(values[0])
+    assert values[1] == ""
+
+
+def test_values_with_tabs_and_line_breaks_are_pasted(pick_layer, opened_menus):
+    QApplication.clipboard().setText(
+        "wkt_geom\tname\tnote\tid\n"
+        'Point (5 6)\t"a\tb"\t"one\n""two"""\t7\n'
+        "Point (7 8)\t\t\t"
+    )
+    layer, feature = open_menu_on_target(pick_layer, "Point", "Point (1 2)")
+
+    pick_layer.paste_attrs_func()
+
+    values = layer.getFeature(feature.id()).attributes()
+    assert values == [7, "a\tb", 'one\n"two"']
+
+
+def test_unreadable_attributes_are_not_pasted(pick_layer, opened_menus):
+    QApplication.clipboard().setText("wkt_geom\tname\tid\nPoint (5 6)\ta\tb\t7")
+    layer, feature = open_menu_on_target(pick_layer, "Point", "Point (1 2)")
+
+    pick_layer.paste_attrs_func()
+
+    assert layer.getFeature(feature.id())["name"] == "name 0"
+    picklayer.MsgBar.warning.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    argnames=("text", "expected"),
+    argvalues=[
+        ("", None),
+        ("text", None),
+        ("wkt_geom\ta\n", None),
+        ('wkt_geom\ta\tb\nP\t"x"\ty "z"', ["P", '"x"', 'y "z"']),
+        ('wkt_geom\ta\tb\nP\t"x\ty', ["P", '"x', "y"]),
+        ('wkt_geom\ta\tb\nP\t"x\ty"', ["P", '"x', 'y"']),
+        ("wkt_geom\ta\tb\r\nP\tx\ty\r\nQ\t\t", ["P", "x", "y"]),
+        ("wkt_geom\ta\tb\nP\t\t", ["P", "", ""]),
+        ("wkt_geom\ta\nP\tx\u2028y", ["P", "x\u2028y"]),
+    ],
+)
+def test_read_clipboard_feature(text, expected):
+    row = read_clipboard_feature(text)
+
+    assert (row and row[1]) == expected
 
 
 @pytest.mark.parametrize("function", ["clip_feature_func", "merge_feature_func"])
