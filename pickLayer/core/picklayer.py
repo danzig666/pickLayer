@@ -45,7 +45,6 @@ from pickLayer.core.identifygeometry import IdentifyGeometry
 LOGGER = logging.getLogger(plugin_name())
 
 QUOTED_CELL = re.compile(r'"((?:[^"]|"")*)"(?=[\t\n]|\Z)')
-PLAIN_CELL = re.compile(r"[^\t\n]*")
 
 
 class CopiedFeature(NamedTuple):
@@ -69,14 +68,16 @@ def read_clipboard_feature(text: str) -> Optional[tuple[list[str], list[str]]]:
     position = -1
     while position < 0 or body[position : position + 1] == "\t":
         position += 1
-        cell = QUOTED_CELL.match(body, position)
+        quoted = QUOTED_CELL.match(body, position)
         # QGIS quotes only the values containing tabs or line breaks
-        if cell and ("\t" in cell[1] or "\n" in cell[1]):
-            values.append(cell[1].replace('""', '"'))
+        if quoted and ("\t" in quoted[1] or "\n" in quoted[1]):
+            values.append(quoted[1].replace('""', '"'))
+            position = quoted.end()
         else:
-            cell = PLAIN_CELL.match(body, position)
-            values.append(cell[0])
-        position = cell.end()
+            ends = (body.find("\t", position), body.find("\n", position))
+            end = min((e for e in ends if e >= 0), default=len(body))
+            values.append(body[position:end])
+            position = end
 
     if len(values) != len(names):
         plain_values = body.split("\n", 1)[0].split("\t")

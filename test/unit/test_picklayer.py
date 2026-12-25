@@ -209,7 +209,7 @@ def test_crs_of_an_earlier_copy_is_not_used(pick_layer, opened_menus, qgis_iface
     ],
     ids=["other-type", "several-parts", "one-part", "single-to-multi", "z-dropped"],
 )
-def test_pasted_geometry_fits_the_layer(  # noqa: PLR0913
+def test_pasted_geometry_fits_the_layer(
     pick_layer, opened_menus, geometry_type, wkt, pasted_wkt, expected
 ):
     QApplication.clipboard().setText(f"wkt_geom\tid\n{pasted_wkt}\t0")
